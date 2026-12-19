@@ -48,6 +48,8 @@ mod postflop_context_tests;
 #[cfg(test)]
 mod preflop_memory_tests;
 #[cfg(test)]
+mod preflop_sigma_lock_tests;
+#[cfg(test)]
 mod preflop_stop_tests;
 #[cfg(test)]
 mod preflop_trust_tests;

@@ -2379,7 +2379,11 @@ impl PreflopSolver {
         }
         let na = self.nodes[node].actions.len();
         if sigma.len() != na * NUM_CLASSES {
-            return Err(format!("sigma needs {} values, got {}", na * NUM_CLASSES, sigma.len()));
+            return Err(format!(
+                "sigma needs {} values, got {}",
+                na * NUM_CLASSES,
+                sigma.len()
+            ));
         }
         if !sigma.iter().all(|x| x.is_finite() && *x >= 0.0) {
             return Err("sigma values must be finite and nonnegative".into());
