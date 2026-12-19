@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.56.0 - 2026-12-19
+
+- For scripts that drive the Preflop Lab: a preflop decision can now be locked hand by hand, each of the 169 hands with its own share of every action, so one hand can use one raise size more and the next hand another. The app's own screens work as before.
+- It takes effect the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.55.0 - 2026-12-19
 
 - My Hands: the list of hands has a new column, RESULT, BB: what you won or lost in each hand, in big blinds (what you took from the pot less what you put in). Click the heading to sort by it, biggest loss first; click again for the biggest win first.
