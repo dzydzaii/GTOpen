@@ -758,6 +758,56 @@ when the hand has its WHY already) runs the one job again as WHY's does.
 Colours: the bars are grey-blue on purpose; green, yellow and red mean a
 decision against the solve in this panel. Not before the flop (no equity is
 kept there) and two players only.
+THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long
+column beside the table: "it seems suboptimally arranged. The Odds & Why
+headers blend in a bit too much", then "I wonder if the odds and why
+sections would be better as collapsible sections"): `replayPanel` returns a
+step in two parts. `say` goes beside the table (the action with its verdict
+on the same line, the solve's mix, ODDS, the notes); `under` goes under the
+table across the whole width (`.mh-under`): the WHY blocks two side by
+side (`.mh-whys`). The top and the WHY blocks use ONE grid template
+(`--mh-cols` on `.mh-replay`: two columns of one width, one column under
+954 px of room), so the table stands over the first WHY block and the
+words and ODDS over the second, edge on edge (Pan, the same day: "align
+the top sections ... with the why boxes below"); keep the two on that one
+template, and the table no wider than its column. The arrows and street
+dots (`.mh-strip`) sit right under the table, inside its column
+(`.mh-left`), over the WHY blocks (Pan, the same day: "directly below the
+table, above the WHY sections ... I don't think it'll move"): nothing over
+them changes height, so they are in one place at every step of every
+hand. That line is ALWAYS one line (Pan, the same day: "Fit that all into
+a single line"): `.mh-left` is a size container, and a column under 780 px
+(his own is about 715 to 760) closes the gaps and shows the short street
+names (PRE, END; `STRIP_NAME`'s `.c` and `.s` parts), one under 640 px the
+first letters; after that the dots shrink (never wrap it). The table is
+300 px tall (Pan, the same day: "make the table less vertically tall so
+that the navigation line ... doesn't extend below the Odds box"): table
+plus arrows end at 341 px, ODDS when facing a bet at 344; 300 is the least
+that holds two seats with cards and badges, the board, the pot line and
+two rows of chips (`ry: 32.3` and `chipSpot` in `tableHtml` go with that
+height, change them together). Only the step on screen is drawn
+(`.mh-say`, `.mh-under`); no room is kept for longer steps, so the table of
+streets comes right under what the step shows (Pan, the same day: "move
+the hand history section at the bottom up ... No need to leave blank space
+when Odds/Why aren't shown"). The arrows do not need that room, they are
+over it. One thing must hold: a shorter step makes the page shorter, and
+with the page scrolled further than it is then long the browser would
+slide the arrows down under the pointer; `drawOpen` keeps that much empty
+room at the very END of the page (a bottom margin on the panel, never
+inside the hand) and gives it back when it can. Step and fold through
+`drawOpen`, not `cell.innerHTML`. A
+block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
+and what the block is about in plain ink, the rows under it. The band must
+not be called `.hd`: `.mh-open .hd` is the street table's header and its
+small spaced capitals were what made the headers blend in. A click on a
+band folds ODDS, or every WHY block, to the band alone with the block's
+main numbers on it (`S.fold`, `readFold`, kept in the browser under
+`gtopen-hands-fold`; open by default). Not tooltips: too much to read in
+a box that goes away, and two WHY blocks could not be compared. In ODDS a
+line (`.sep`) parts the call's rows, MDF and the bluffs. The user's own
+bluff bet counts the chips they put in (`moneyAt`'s `did`), not the tree's
+nearest size for it (a bet of 36.4% of the pot is solved as 36%, so a
+raise to 7.5 over it was 7.42 in the tree). Page only.
 OPEN IN BROWSE in an open hand (`browse` in `my_hands.js`, `openHandSpot` in
 `app.js`) puts the hand's flop into Setup, builds, solves and opens Browse at
 the user's decision with their cards picked. Its Bet sizing is WIDER than the
@@ -922,6 +972,17 @@ then says to drop the file again, and `addFiles` puts the endings on the
 hands the sessions already hold (`fillEnds`, saved without `fresh`, so no
 check is lost and no session is made). Checked on Pan's own export
 (16,290 hands): see the pull request. Page only.
+The list shows that result too (Pan, 2026-12-19: "Can you show a column of
+how much I won/lost in the hand so I can sort by that as well"): the column
+RESULT, BB after THE SPOT, the facts of the hand on its left and the check
+on its right. `handNet(hand)` in `hand_replay.js` is the last frame's `net`
+(kept per ending, the list is drawn often; 0 for a hand folded with nothing
+in, null with no ending or no winner named) and `netText` writes it with its
+sign, in plain ink like the replay. The first click on the heading sorts the
+biggest loss first, the second the biggest win; hands with no result go to
+the bottom either way, and unchecked hands keep their place (their result is
+as real as any). Under 1,400 px of window the list's cells sit closer, so
+the list is no wider than it was before the column. Page only.
 CoinPoker's own export is NOT the PokerStars text (1.30.0 read every hand of
 it as "not no-limit hold'em"; made-up hands in every shape are in
 `tools/fixtures/hands_coinpoker.txt`): the header says `NLH (₮sb/₮bb)` or

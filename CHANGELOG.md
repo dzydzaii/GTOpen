@@ -2,6 +2,31 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.0 - 2026-12-19
+
+- My Hands: the list of hands has a new column, RESULT, BB: what you won or lost in each hand, in big blinds (what you took from the pot less what you put in). Click the heading to sort by it, biggest loss first; click again for the biggest win first.
+- A session read in before version 1.48 shows a dash there. Drop the same hand history file again and the results are added; nothing is checked again.
+
+## 1.54.3 - 2026-12-19
+
+- My Hands: the table of streets under an opened hand comes right under what the step shows. No empty room is kept any more for steps with ODDS and WHY when the step you are on has neither. The arrows stay where they are while you step through the hand.
+
+## 1.54.2 - 2026-12-19
+
+- My Hands: the table of an opened hand is less tall. The line with the arrows and street dots under it now ends about level with the ODDS box beside it when you face a bet, so the WHY blocks start right under both and the hand takes less room. Each seat's chips sit in the free row over the board or under the pot, where they no longer run into the board in a narrow window.
+
+## 1.54.1 - 2026-12-19
+
+- My Hands: the line with the back and forward arrows, NEXT MISTAKE and the street dots sits right under the table of an opened hand, above the WHY blocks. Nothing over it changes height, so it is in the same place at every step and in every hand. It is always a single line: where the room is short the streets read PRE, FLOP, TURN, RIVER, END, and in a very long hand the dots get smaller.
+
+## 1.54.0 - 2026-12-19
+
+- My Hands: the opened hand is laid out tighter, in two columns of one width. The table is on the left with the first WHY block under it; your action, the solve's mix and ODDS are on the right with the second WHY block under them, edge on edge. Before, everything was in one long column beside the table. The hand takes about a fifth less room.
+- ODDS and WHY each have a header that stands out: the name on a lit tag and what the block is about in plain words. The verdict (AS THE SOLVE, MISTAKE) sits on the line of your action.
+- A click on a header folds that block to one line with its main numbers (pot odds, equity, EQR, MDF, what a bluff needs; for WHY the net and the kind of bet). It stays folded while you step through hands, until you click it again.
+- In ODDS a line now parts the three sums: the call, MDF and the bluffs.
+- Fixed: "Bluff needs" for your own bet or raise wrote the solve's nearest size instead of the chips you put in (a raise to 7.5 read "7.4 ÷ (7.4 + 7.5 pot)"). It now counts your own chips. The percent was right to within a point.
+
 ## 1.53.0 - 2026-12-18
 
 - My Hands: an opened hand now shows the ODDS of each decision after the flop, with the sums written out in the hand's own amounts.

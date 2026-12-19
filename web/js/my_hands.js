@@ -23,7 +23,7 @@ import {
   gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS, browseMenus,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords } from './hand_replay.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, handNet, netText } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
@@ -41,6 +41,10 @@ import {
  *  (`PLAYED` in the solver). */
 const PLAYED = 0.05;
 const played = d => (d.street === 'pre' ? RARE_STEP : PLAYED);
+/** Said where a hand read in before 1.48 has no ending. */
+const NO_END = 'How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.';
+/** The RESULT column's heading tip. */
+const NET_TIP = 'What you won or lost in the hand, in big blinds: what you took from the pot less what you put in. Click to sort by it, biggest loss first.';
 /** Rows drawn before SHOW ALL is pressed. */
 const ROWS_SHOWN = 200;
 /** Leaks drawn before SHOW ALL is pressed. */
@@ -209,6 +213,14 @@ export function readOpts(text) {
   let o = {};
   try { o = JSON.parse(text || '{}') || {}; } catch { /* the defaults */ }
   return { order: o.order === 'file' ? 'file' : 'quickest', gpuOnly: o.gpuOnly === true };
+}
+/** Which blocks of an opened hand are folded to their one line, as kept
+ *  between visits: `odds` the ODDS block, `why` the WHY blocks (all of them
+ *  together, since a step has its own). Open unless the user folded them. */
+export function readFold(text) {
+  let o = {};
+  try { o = JSON.parse(text || '{}') || {}; } catch { /* nothing folded */ }
+  return { odds: o.odds === true, why: o.why === true };
 }
 /** The server level that takes the order and GPU only with a run. */
 export const OPTS_LEVEL = 18;
@@ -409,7 +421,7 @@ export function rowsOf(doc, results, running = false) {
       }
     }
     const any = entries.some(e => e.d);
-    return { n, hand, score, entries, worst, lost: score?.lost || 0, tag, why, job, flop, any };
+    return { n, hand, score, entries, worst, lost: score?.lost || 0, net: handNet(hand), tag, why, job, flop, any };
   });
 }
 
@@ -446,6 +458,7 @@ function plain(e) {
 const say = text => Object.assign(new Error(text), { plain: true });
 
 const OPTS_KEY = 'gtopen-hands-opts';
+const FOLD_KEY = 'gtopen-hands-fold';
 
 export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const store = typeof localStorage === 'undefined' ? null : localStorage;
@@ -465,7 +478,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     tby: null,
     game: undefined, gameWhy: '', run: null, note: '', old: false, addNote: '',
     opts: readOpts(store?.getItem(OPTS_KEY)), level: 0,
+    // the blocks of an opened hand the user folded to one line
+    fold: readFold(store?.getItem(FOLD_KEY)),
   };
+  const keepFold = () => { try { store?.setItem(FOLD_KEY, JSON.stringify(S.fold)); } catch { /* kept for this visit only */ } };
   const keepOpts = () => { try { store?.setItem(OPTS_KEY, JSON.stringify(S.opts)); } catch { /* kept for this visit only */ } };
   // an older GTOpen program takes no order and no GPU only: the choice is not shown
   const canChoose = () => S.level >= OPTS_LEVEL;
@@ -845,6 +861,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     date: r => dateKey(r.hand.date),
     seat: r => r.hand.hero - r.hand.n,
     street: r => (r.worst ? ['pre', 0, 1, 2].indexOf(r.worst.street) : 9),
+    net: r => r.net ?? 0,
     lost: r => r.lost,
   };
   // The hands the filters leave, and (in the list) the hands of the leak
@@ -862,8 +879,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const f = sortKey[key];
     return passing().sort((a, b) => {
       // hands with nothing checked stay at the bottom, except in the file's
-      // own order and by date, where every hand keeps its place
-      if (key !== 'n' && key !== 'date' && a.any !== b.any) return a.any ? -1 : 1;
+      // own order and by date, where every hand keeps its place; by result
+      // it is the hands with no result that do, checked or not
+      if (key === 'net') { if ((a.net == null) !== (b.net == null)) return a.net == null ? 1 : -1; }
+      else if (key !== 'n' && key !== 'date' && a.any !== b.any) return a.any ? -1 : 1;
       return (f(a) - f(b)) * dir || b.lost - a.lost || a.n - b.n;
     });
   }
@@ -883,13 +902,18 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
   const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossClass(counted(e.d)));
 
-  // The table: seats round the felt, the user at the bottom.
+  // The table: seats round the felt, the user at the bottom. It is 300 px
+  // tall (app.css) so the arrows under it end about level with ODDS beside
+  // it; `ry` and the chips' places are worked out for that height.
   function tableHtml(r, f) {
     const h = r.hand;
-    const spots = seatSpots(h.n, h.hero, { rx: 42, ry: 34 });
+    const spots = seatSpots(h.n, h.hero, { rx: 42, ry: 32.3 });
     const btn = buttonSeat(h.n);
     const e = f.mine >= 0 ? r.entries[f.mine] : null;
-    const toward = (p, k) => ({ x: p.x + (50 - p.x) * k, y: p.y + (50 - p.y) * k });
+    // a seat's chips: toward the middle, in the free row over the board or
+    // under the pot line (35% and 64.5% of the height); a seat beside the
+    // middle keeps them beside it
+    const chipSpot = p => ({ x: p.x + (50 - p.x) * 0.42, y: Math.abs(p.y - 50) <= 12 ? p.y + (50 - p.y) * 0.42 : p.y < 50 ? 35 : 64.5 });
     const seats = h.seats.map((seat, i) => {
       const me = i === h.hero, acted = f.step?.p === i;
       const cls = ['mh-seat', me ? 'me' : f.live[i] ? 'vs' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
@@ -897,7 +921,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const held = me ? cards(h.cards) : shown ? cards(shown) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
       // the last step: who took the pot, and what a cash-out paid
       const took = !f.end ? '' : f.won[i] > 0 ? `WINS ${num(f.won[i])}` : f.out[i] > 0 ? `CASHED OUT ${num(f.out[i])}` : '';
-      const chip = f.put[i] > 0 ? toward(spots[i], 0.42) : null;
+      const chip = f.put[i] > 0 ? chipSpot(spots[i]) : null;
       // the button sits beside the seat's box, on the side of the middle
       const dealer = i === btn ? { x: spots[i].x + (spots[i].x < 49 ? 9.5 : -9.5), y: spots[i].y + (me ? 6 : 4) } : null;
       return `<div class="${cls}${shown ? ' shown' : ''}${took ? ' took' : ''}" style="left:${spots[i].x}%;top:${spots[i].y}%">` +
@@ -911,36 +935,38 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<div class="mid"><span class="bd">${f.board.length ? cards(f.board) : ''}</span><span class="pot">POT <b>${num(total)}</b> bb</span></div>${seats}</div>`;
   }
 
-  // Beside the table: the step in words and, at the user's decision, the verdict.
+  // A step in two parts. `say` goes beside the table: the step in words and,
+  // at the user's decision, the verdict, the solve's mix and ODDS (the pot
+  // odds, the equity, EQR and MDF of a bet the user faces, and how often a
+  // bluff has to get a fold; oddsOf). `under` goes under the two, across the
+  // whole width: WHY, the user's action against the other choices at the
+  // decision as Browse's WHY says it, one block each, side by side. Where
+  // their action lost chips the solve's best action comes first (decisionWhys).
   function replayPanel(r, f) {
     const h = r.hand;
-    if (f.end) return endPanel(h, f);
+    if (f.end) return { say: endPanel(h, f), under: '' };
     const e = f.mine >= 0 ? r.entries[f.mine] : null;
-    const head = `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="w">${esc(stepWords(h, f))}${f.deal && f.board.length ? ` ${cards(f.board.slice(f.street === 0 ? 0 : -1))}` : ''}</div>`;
-    if (!e) return head + `<div class="dim sm-note">${f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''}</div>`;
-    if (!e.d) return head + `<div class="v none">NOT CHECKED</div><div class="dim sm-note">${esc(r.why || 'The check has not reached this decision.')}</div>`;
+    const what = `${esc(stepWords(h, f))}${f.deal && f.board.length ? ` ${cards(f.board.slice(f.street === 0 ? 0 : -1))}` : ''}`;
+    // the verdict sits on the line of the action it is about
+    const head = v => `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="wv"><span class="w">${what}</span>${v || ''}</div>`;
+    const note = n => (n ? `<div class="dim sm-note">${esc(n)}</div>` : '');
+    if (!e) return { say: head() + note(f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''), under: '' };
+    if (!e.d) return { say: head(`<span class="v none">NOT CHECKED</span>`) + note(r.why || 'The check has not reached this decision.'), under: '' };
     const d = e.d, cls = verdictOf(e), loss = counted(d);
     const verdict = cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
     const rows = decisionRows(d).map(x =>
       `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
       `<span class="mh-bar"><i style="width:${(x[6] * 100).toFixed(1)}%;background:${x[4]}"></i></span><span class="n">${x[1]}</span><span class="n${x[5] && cls !== 'ok' ? ' ' + cls : ''}">${x[3]}</span>`).join('');
-    return head + `<div class="v ${cls}">${verdict}</div>` +
-      `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
-      `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
-      decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('') + whyHtml(h, d, f.mine);
-  }
-
-  // WHY under the verdict: the user's action against the other choices at
-  // the decision, as Browse's WHY says it, one block each. Where their action
-  // lost chips the solve's best action comes first (decisionWhys).
-  // On top of them ODDS: the pot odds, the equity, EQR and MDF of a bet the
-  // user faces, and how often a bluff has to get a fold (oddsOf).
-  function whyHtml(h, d, k) {
-    const note = whyNote(d, S.level >= WHY_LEVEL);
-    const odds = oddsOf(h, k, d);
-    const more = oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL });
-    const blocks = (odds ? oddsBlock(odds, h) : '') + decisionWhys(d, h.cards).map(whyBlock).join('');
-    return (blocks ? `<div class="mh-whys">${blocks}</div>` : '') + [more, note].filter(Boolean).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('');
+    const odds = oddsOf(h, f.mine, d);
+    const whys = decisionWhys(d, h.cards).map(whyBlock).join('');
+    return {
+      say: head(`<span class="v ${cls}">${verdict}</span>`) +
+        `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
+        `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
+        decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
+        note(oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL })) + note(whyNote(d, S.level >= WHY_LEVEL)),
+      under: whys ? `<div class="mh-whys">${whys}</div>` : '',
+    };
   }
 
   // The sums of a decision, one row each: the name, the number, a bar with
@@ -949,13 +975,32 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // the user's cards in their suit colours, as everywhere on the page
     const text = t => (o.held ? esc(t).split(esc(o.held)).join(cards(h.cards)) : esc(t));
     const at = x => `${(Math.max(0, Math.min(1, x)) * 100).toFixed(1)}%`;
-    const rows = o.rows.map(r => {
-      const cls = r.key === 'net' ? ' net' : r.key === 'mdf' || r.key === 'bluff' ? ' gap' : '';
-      const bar = r.key === 'net' ? '' : `<span class="bar${cls}${r.over === true ? ' over' : ''}">${r.fill != null ? `<i style="width:${at(r.fill)}"></i>` : ''}${r.mark != null ? `<u style="left:${at(r.mark)}"></u>` : ''}</span>`;
-      return `<span class="l${cls}" data-tip="${esc(r.tip)}">${esc(r.label)}</span><span class="n${cls}">${esc(r.value)}</span>${bar}<span class="t${cls}">${text(r.text)}</span>`;
+    // three sums in one block: the call (closed by its net row), MDF, the
+    // bluffs. A line parts one from the next.
+    const part = r => (r.key === 'mdf' ? 'mdf' : r.key === 'bluff' ? 'bluff' : 'call');
+    const rows = o.rows.map((r, i) => {
+      const cls = r.key === 'net' ? ' net' : '';
+      const sep = i > 0 && part(r) !== part(o.rows[i - 1]) ? '<span class="sep"></span>' : '';
+      const bar = r.key === 'net' ? '' : `<span class="bar${r.over === true ? ' over' : ''}">${r.fill != null ? `<i style="width:${at(r.fill)}"></i>` : ''}${r.mark != null ? `<u style="left:${at(r.mark)}"></u>` : ''}</span>`;
+      return `${sep}<span class="l${cls}" data-tip="${esc(r.tip)}">${esc(r.label)}</span><span class="n${cls}">${esc(r.value)}</span>${bar}<span class="t${cls}">${text(r.text)}</span>`;
     }).join('');
-    return `<div class="mh-why mh-odds"><div class="hd"><b data-tip="The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.">ODDS</b>` +
-      `<span>${esc(o.head)}</span></div><div class="rows">${rows}</div></div>`;
+    const tip = 'The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.';
+    return blockHtml('odds', 'ODDS', tip, esc(o.head), '', o.rows.map(r => [r.label, r.value]), `<div class="rows">${rows}</div>`);
+  }
+
+  // A block of the opened hand (ODDS, a WHY): a band with its name on a tag
+  // and what it is about, the rows under it. A click on the band folds the
+  // block to the band alone, which then carries the block's main numbers
+  // (`sums`: pairs of a name and a number); it stays folded from step to
+  // step and hand to hand until it is clicked again (S.fold).
+  function blockHtml(kind, name, tip, about, pill, sums, body) {
+    const shut = S.fold[kind];
+    const short = shut ? sums.map(([l, v]) => `<span class="s"><em>${esc(l)}</em> ${esc(v)}</span>`).join('') : '';
+    return `<div class="mh-why${kind === 'odds' ? ' mh-odds' : ''}${shut ? ' shut' : ''}">` +
+      `<button type="button" class="bh" data-act="fold" data-v="${kind}" aria-expanded="${!shut}">` +
+      `<span class="cv" data-tip="${shut ? `Show ${name} in full.` : `Fold ${name} to one line. It stays folded until you open it again.`}">${shut ? '▸' : '▾'}</span>` +
+      `<b data-tip="${esc(tip)}">${name}</b><span class="ab">${about}</span>${short ? `<span class="sum">${short}</span>` : ''}${pill ? `<i>${esc(pill)}</i>` : ''}</button>` +
+      (shut ? '' : body) + `</div>`;
   }
 
   // One comparison: what the louder of two actions gains and costs the user's
@@ -966,10 +1011,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
       `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
       `<span class="t">${esc(r.text)}</span>`).join('');
-    return `<div class="mh-why"><div class="hd"><b data-tip="What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.">WHY</b>` +
-      `<span>${esc(w.head)}</span>${w.type ? `<i>${esc(w.type)}</i>` : ''}</div>` +
-      (rows ? `<div class="rows">${rows}<span class="l net">${w.verbs.act} − ${w.verbs.base}</span><span class="n net">${signed(w.net)}</span><span class="t net">${esc(w.foot)}</span></div>`
-        : `<div class="dim sm-note">${esc(w.foot)}</div>`) + `</div>`;
+    const tip = `What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.`;
+    const net = `${w.verbs.act} − ${w.verbs.base}`;
+    return blockHtml('why', 'WHY', tip, esc(w.head), w.type || '', rows ? [[net, signed(w.net)]] : [],
+      rows ? `<div class="rows">${rows}<span class="sep"></span><span class="l net">${net}</span><span class="n net">${signed(w.net)}</span><span class="t net">${esc(w.foot)}</span></div>`
+        : `<div class="dim sm-note">${esc(w.foot)}</div>`);
   }
 
   // The last step: who took the pot, the cards that were shown, what the user made.
@@ -981,15 +1027,26 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const boards = w.boards.map((b, k) =>
       `<span class="dim">Board ${k + 1}</span><span>${cards(b.board)}</span><span>${b.who ? `${esc(b.who)}${b.rank ? ` <span class="dim">${esc(b.rank)}</span>` : ''}` : ''}</span>`).join('');
     const out = w.lines.some(x => x.out > 0);
-    return `<div class="k">${esc(w.head.toUpperCase())}</div><div class="w">${esc(w.title)}</div>` +
-      (w.net ? `<div class="v none" data-tip="What this hand did to your stack: what you took from the pot less what you put in.">YOUR RESULT · ${esc(w.net.toUpperCase())}</div>` : '') +
+    return `<div class="k">${esc(w.head.toUpperCase())}</div><div class="wv"><span class="w">${esc(w.title)}</span>` +
+      (w.net ? `<span class="v none" data-tip="What this hand did to your stack: what you took from the pot less what you put in.">YOUR RESULT · ${esc(w.net.toUpperCase())}</span>` : '') + `</div>` +
       (rows ? `<div class="ends">${rows}</div>` : '') +
       (boards ? `<div class="ends runs">${boards}</div>` : '') +
       `<div class="dim sm-note">pot ${num(f.pot)} bb${w.rake ? ` · ${num(w.rake)} bb of it went to rake and fees` : ''}` +
       `${out ? ' · a cash-out is paid by the site, not from the pot' : ''}</div>`;
   }
 
-  // Under the table: the arrows and one dot per step, street by street.
+  // a street's name in the arrows line, in the parts a narrow column drops:
+  // `.c` first (PREFLOP to PRE, RESULT to END), then `.b` (down to P F T R)
+  const STRIP_NAME = {
+    pre: '<span class="k">P<span class="b">RE</span><span class="c">FLOP</span></span>',
+    0: '<span class="k">F<span class="b">LOP</span></span>',
+    1: '<span class="k">T<span class="b">URN</span></span>',
+    2: '<span class="k">R<span class="b">IVER</span></span>',
+    end: '<span class="k b"><span class="c">RESULT</span><span class="s">END</span></span>',
+  };
+
+  // Right under the table, in its column: the arrows and one dot per step,
+  // street by street. Nothing above it changes height, so it never moves.
   function replayStrip(r, frames, at) {
     const h = r.hand;
     const groups = [];
@@ -1005,8 +1062,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<button type="button" class="btn sm" data-act="step" data-to="${at - 1}" ${at <= 0 ? 'disabled' : ''} data-tip="One step back (left arrow key)" aria-label="One step back">◀</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${at + 1}" ${at >= frames.length - 1 ? 'disabled' : ''} data-tip="One step on (right arrow key)" aria-label="One step on">▶</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${next}" ${next < 0 ? 'disabled' : ''} data-tip="Jumps to your next decision that lost something.">NEXT MISTAKE</button>` +
-      groups.map(g => `<span class="grp"><span class="k">${g.street === 'end' ? 'RESULT' : STREET_NAME[g.street].toUpperCase()}</span><span class="dots">${g.dots.join('')}</span></span>`).join('') +
-      `</div>`;
+      // always one line: a column too narrow for the whole names shows the
+      // short ones (PRE, END), a narrower one the first letters (app.css)
+      `<span class="grps">` +
+      groups.map(g => `<span class="grp">${STRIP_NAME[g.street]}<span class="dots">${g.dots.join('')}</span></span>`).join('') +
+      `</span></div>`;
   }
 
   function replayHtml(r) {
@@ -1015,14 +1075,37 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const f = frames[at];
     // a session read in before the ending was kept: say at the last step how to get it
     const more = !r.hand.end && at === frames.length - 1
-      ? `<div class="dim sm-note">How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.</div>` : '';
-    // Every step's words lie in the one cell, all but this step's unseen, so the
-    // cell is as tall as the longest of them and the arrows under it stay
-    // where they are while the hand is stepped through.
-    const say = k => replayPanel(r, frames[k]) + (k === at ? more : '');
-    const unseen = frames.map((_, k) => (k === at ? '' : `<div class="mh-say unseen" aria-hidden="true">${say(k)}</div>`)).join('');
+      ? `<div class="dim sm-note">${NO_END}</div>` : '';
+    // Only this step's words and blocks are there: the arrows are over them,
+    // under the table, so nothing has to keep room for the longer steps, and
+    // the table of streets comes right under what the step shows.
+    const p = replayPanel(r, f);
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top">${tableHtml(r, f)}<div class="mh-says"><div class="mh-say">${say(at)}</div>${unseen}</div></div>${replayStrip(r, frames, at)}</div>`;
+      `<div class="top"><div class="mh-left">${tableHtml(r, f)}${replayStrip(r, frames, at)}</div>` +
+      `<div class="mh-say">${p.say}${more}</div>${p.under ? `<div class="mh-under">${p.under}</div>` : ''}</div></div>`;
+  }
+
+  // Draws the open hand again in its place. A step with less on it makes the
+  // page shorter; when the page was scrolled down further than it is now
+  // long, the browser would slide everything down and the arrows would move
+  // under the pointer. So the page keeps that much empty room at its very
+  // end (never inside the hand), and gives it back as soon as it can.
+  const room = { px: 0, id: null };
+  function setRoom(px) {
+    room.px = Math.max(0, px);
+    els.main.style.marginBottom = room.px >= 1 ? `${Math.round(room.px)}px` : '';
+  }
+  function drawOpen(r, cell) {
+    const top = () => cell.querySelector('.mh-strip')?.getBoundingClientRect().top;
+    const before = top();
+    cell.innerHTML = openInner(r);
+    const moved = top() - before, page = document.scrollingElement;
+    if (!Number.isFinite(moved) || !page) return;
+    if (moved > 0.5) {
+      room.id = S.open;
+      setRoom(room.px + moved);
+      page.scrollTop += moved;
+    } else if (room.px) setRoom(room.px - Math.max(0, page.scrollHeight - page.clientHeight - page.scrollTop));
   }
 
   // Step the open hand's replay without drawing the whole list again.
@@ -1032,11 +1115,23 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!r || !cell || !Number.isInteger(to) || to < 0) return;
     S.step = Math.min(to, replayFrames(r.hand).length - 1);
     const focus = document.activeElement?.closest?.('.mh-strip') ? document.activeElement.dataset.to : null;
-    cell.innerHTML = openInner(r);
+    drawOpen(r, cell);
     if (focus != null) (cell.querySelector(`.mh-strip .dot.on`) || cell.querySelector('.mh-strip .btn:not([disabled])'))?.focus();
   }
 
-  function openHtml(r) { return `<tr class="mh-openrow"><td colspan="9">${openInner(r)}</td></tr>`; }
+  // Fold or open the ODDS block or the WHY blocks of the open hand, and keep it so.
+  function foldBlock(kind) {
+    if (!(kind in S.fold)) return;
+    S.fold[kind] = !S.fold[kind];
+    keepFold();
+    const r = S.rows.find(x => x.hand.id === S.open);
+    const cell = els.main.querySelector('.mh-openrow > td');
+    if (!r || !cell) return;
+    drawOpen(r, cell);
+    cell.querySelector(`${kind === 'odds' ? '.mh-say' : '.mh-under'} [data-act="fold"][data-v="${kind}"]`)?.focus();
+  }
+
+  function openHtml(r) { return `<tr class="mh-openrow"><td colspan="10">${openInner(r)}</td></tr>`; }
   function openInner(r) {
     const h = r.hand;
     const frames = replayFrames(h);
@@ -1088,6 +1183,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const tag = r.tag ? ` <span class="mh-tag" ${r.why ? `data-tip="${esc(r.why)}"` : ''}>${esc(r.tag)}</span>` : '';
     const you = w ? youHtml(w) : r.any ? '<span class="dim">All as the solve</span>' : '';
     const lost = r.any ? `<span class="${lossClass(r.lost)}">${bbText(r.lost)}</span>` : '<span class="dim">—</span>';
+    // what the hand did to their stack: plain ink, as in the replay (green
+    // and red are for decisions against the solve)
+    const net = r.net == null
+      ? `<span class="dim" data-tip="${esc(h.end ? 'The file does not say who took this pot.' : NO_END)}">—</span>`
+      : Math.abs(r.net) < 0.05 ? '<span class="dim">0.0</span>' : netText(r.net);
     // where the hand sits in the file, and when it was played
     const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order of your file.${h.id ? ` The site’s number for it is ${h.id}.` : ''}`;
     const day = dayText(h.date);
@@ -1095,7 +1195,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<td class="no" data-tip="${esc(no)}">${many(r.n + 1)}</td>` +
       `<td class="day" ${day ? `data-tip="${esc(`${whenText(h.date)}, as the file has it.`)}"` : ''}>${day ? esc(day) : '<span class="dim">—</span>'}</td>` +
       `<td>${h.cards.length === 2 ? cards(h.cards) : '<span class="dim">—</span>'}</td><td class="seat">${esc(h.seats[h.hero]?.pos || '')}</td>` +
-      `<td class="w">${esc(preWords(h))}.${board}${tag}</td><td>${w ? STREET_NAME[w.street] : ''}</td><td>${you}</td>` +
+      `<td class="w">${esc(preWords(h))}.${board}${tag}</td><td class="net">${net}</td><td>${w ? STREET_NAME[w.street] : ''}</td><td>${you}</td>` +
       `<td>${w ? solveCell(r, w) : ''}</td><td class="lost">${lost}</td></tr>` + (S.open === h.id ? openHtml(r) : '');
   }
 
@@ -1103,11 +1203,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const rows = sorted();
     if (!rows.length && S.kept) return `<div class="mh-none">No hand passes these filters. <button type="button" class="btn sm" data-act="fclear">CLEAR THE FILTERS</button></div>`;
     const shown = S.all ? rows : rows.slice(0, ROWS_SHOWN);
-    const th = (key, label, cls = '') => {
+    const th = (key, label, cls = '', tip = 'Sort by this column.') => {
       const on = S.sort.key === key;
-      return `<th class="${cls}${on ? ' s' : ''}"><button type="button" data-sort="${key}" data-tip="Sort by this column. Click again to turn the order round.">${label}${on ? (S.sort.dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`;
+      return `<th class="${cls}${on ? ' s' : ''}"><button type="button" data-sort="${key}" data-tip="${esc(`${tip} Click again to turn the order round.`)}">${label}${on ? (S.sort.dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`;
     };
-    return `<table class="mh-list"><thead><tr>${th('n', '#', 'r')}${th('date', 'DATE')}<th>HAND</th>${th('seat', 'SEAT')}<th>THE SPOT</th>${th('street', 'WORST DECISION')}<th>YOU</th>` +
+    return `<table class="mh-list"><thead><tr>${th('n', '#', 'r')}${th('date', 'DATE')}<th>HAND</th>${th('seat', 'SEAT')}<th>THE SPOT</th>${th('net', 'RESULT, BB', 'r net', NET_TIP)}${th('street', 'WORST DECISION')}<th>YOU</th>` +
       `<th>THE SOLVE <button type="button" class="info-dot" aria-label="What the solve column shows" data-tip="What the solve does with your exact cards at your costliest decision of the hand. Point at a bar for every action: how often the solve takes it and what it gives up.">?</button></th>${th('lost', 'LOST, BB', 'r')}</tr></thead>` +
       `<tbody>${shown.map(rowHtml).join('')}</tbody></table>` +
       (rows.length > shown.length ? `<button type="button" class="btn sm mh-more" data-act="all">SHOW ALL ${rows.length} HANDS</button>` : '');
@@ -1374,6 +1474,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
 
   function renderList() {
+    if (room.px && room.id !== S.open) setRoom(0);
     const box = els.main.querySelector('#mh-listbox');
     if (box) box.innerHTML = S.view === 'leaks' ? leaksHtml() : S.view === 'stats' ? statsHtml() : S.view === 'chart' ? chartHtml() : S.view === 'time' ? timeHtml() : listHtml();
     const sum = els.main.querySelector('#mh-fsum');
@@ -1708,6 +1809,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (act === 'order') { S.opts.order = t.closest('[data-act]').dataset.v === 'file' ? 'file' : 'quickest'; keepOpts(); renderRun(); return; }
     if (act === 'gpuonly') { S.opts.gpuOnly = !!t.closest('[data-act]').checked; keepOpts(); renderRun(); return; }
     if (act === 'step') return void stepTo(+t.closest('[data-act]').dataset.to);
+    if (act === 'fold') return void foldBlock(t.closest('[data-act]').dataset.v);
     const row = t.closest('.mh-row');
     if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; S.step = null; renderList(); }
   });
