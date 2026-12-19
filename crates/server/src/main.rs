@@ -4946,6 +4946,9 @@ struct PfPointLockRequest {
     path: Vec<usize>,
     #[serde(default)]
     policy: Option<solver::preflop::BucketPolicy>,
+    /// Eval patch: exact na x 169 matrix; takes the place of `policy`.
+    #[serde(default)]
+    sigma: Option<Vec<f32>>,
 }
 
 async fn pf_lock(
@@ -4956,7 +4959,12 @@ async fn pf_lock(
     tokio::task::spawn_blocking(move || {
         let mut s = pf_solver_lock(&solver);
         pf_reject_if_running(&status)?;
-        s.lock_point(&req.path, req.policy).map_err(bad_request)?;
+        match (req.sigma, req.policy) {
+            (Some(_), Some(_)) => return Err(bad_request("give either sigma or policy")),
+            (Some(sigma), None) => s.lock_point_sigma(&req.path, sigma),
+            (None, policy) => s.lock_point(&req.path, policy),
+        }
+        .map_err(bad_request)?;
         status.lock().unwrap().invalidate_accuracy(s.iteration);
         Ok::<(), ApiError>(())
     })

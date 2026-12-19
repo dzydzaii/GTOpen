@@ -2371,6 +2371,29 @@ impl PreflopSolver {
         Ok(())
     }
 
+    /// Eval patch: lock a node to an exact na x 169 matrix (action-major).
+    pub fn lock_point_sigma(&mut self, path: &[usize], sigma: Vec<f32>) -> Result<(), String> {
+        let (node, _) = self.walk(path)?;
+        if self.nodes[node].kind != KIND_ACTION {
+            return Err("only action nodes can be locked".into());
+        }
+        let na = self.nodes[node].actions.len();
+        if sigma.len() != na * NUM_CLASSES {
+            return Err(format!("sigma needs {} values, got {}", na * NUM_CLASSES, sigma.len()));
+        }
+        if !sigma.iter().all(|x| x.is_finite() && *x >= 0.0) {
+            return Err("sigma values must be finite and nonnegative".into());
+        }
+        for h in 0..NUM_CLASSES {
+            let sum: f32 = (0..na).map(|a| sigma[a * NUM_CLASSES + h]).sum();
+            if (sum - 1.0).abs() > 1e-4 {
+                return Err(format!("sigma for class {h} sums to {sum}, not 1"));
+            }
+        }
+        self.point_locks.insert(node as u32, sigma);
+        Ok(())
+    }
+
     pub fn unlock_point(&mut self, path: &[usize]) -> Result<bool, String> {
         let (node, _) = self.walk(path)?;
         Ok(self.point_locks.remove(&(node as u32)).is_some())
