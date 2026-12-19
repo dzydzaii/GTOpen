@@ -4949,8 +4949,19 @@ struct PfPointLockRequest {
     #[serde(default)]
     policy: Option<solver::preflop::BucketPolicy>,
     /// Eval patch: exact na x 169 matrix; takes the place of `policy`.
-    #[serde(default)]
-    sigma: Option<Vec<f32>>,
+    /// The outer `Option` is the field, the inner one its value: an explicit
+    /// null is refused, not read as "freeze the node as solved".
+    #[serde(default, deserialize_with = "sent")]
+    sigma: Option<Option<Vec<f32>>>,
+}
+
+/// `deserialize_with` for a field whose null differs from its absence.
+fn sent<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 async fn pf_lock(
@@ -4962,8 +4973,13 @@ async fn pf_lock(
         let mut s = pf_solver_lock(&solver);
         pf_reject_if_running(&status)?;
         match (req.sigma, req.policy) {
-            (Some(_), Some(_)) => return Err(bad_request("give either sigma or policy")),
-            (Some(sigma), None) => s.lock_point_sigma(&req.path, sigma),
+            (Some(None), _) => {
+                return Err(bad_request(
+                    "sigma is null: send the matrix or leave the field out",
+                ))
+            }
+            (Some(Some(_)), Some(_)) => return Err(bad_request("give either sigma or policy")),
+            (Some(Some(sigma)), None) => s.lock_point_sigma(&req.path, sigma),
             (None, policy) => s.lock_point(&req.path, policy),
         }
         .map_err(bad_request)?;

@@ -188,3 +188,28 @@ async fn a_bad_sigma_is_a_bad_request() {
     );
     assert_close(&root_strategy(&state).await, &kept);
 }
+
+/// A script whose matrix came out as null must hear of it: on a solved game
+/// the request used to freeze the node as solved and answer `ok`.
+#[tokio::test]
+async fn a_null_sigma_is_refused_and_locks_nothing() {
+    let state = session();
+    let (solver, _, _) = pf_session(&state).unwrap();
+    for _ in 0..20 {
+        solver.lock().unwrap().iterate();
+    }
+    for body in [
+        serde_json::json!({"path": [], "sigma": null}),
+        serde_json::json!({"path": [], "sigma": null, "policy": calls()}),
+    ] {
+        let (code, out) = lock(&state, body).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{out}");
+        assert!(out.as_str().unwrap().contains("sigma is null"), "{out}");
+        let locked = solver.lock().unwrap().unlock_point(&[]).unwrap();
+        assert!(!locked, "a refused request left a lock");
+    }
+    // without the field the same request still freezes the node as solved
+    let (code, out) = lock(&state, serde_json::json!({"path": []})).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    assert!(solver.lock().unwrap().unlock_point(&[]).unwrap());
+}
